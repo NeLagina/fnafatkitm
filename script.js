@@ -85,11 +85,11 @@ let characters = [
         },
         difficulty: {
             night1: 2,
-            night2: 4,
-            night3: 7,
-            night4: 10,
-            night5: 15,
-            night6: 17,
+            night2: 3,
+            night3: 5,
+            night4: 8,
+            night5: 12,
+            night6: 14,
             night7: 0,
         }
     },
@@ -129,10 +129,10 @@ let characters = [
         difficulty: {
             night1: 0,
             night2: 2,
-            night3: 5,
-            night4: 9,
-            night5: 13,
-            night6: 16,
+            night3: 4,
+            night4: 7,
+            night5: 10,
+            night6: 13,
             night7: 0,
         }
     },
@@ -164,10 +164,10 @@ let characters = [
         difficulty: {
             night1: 0,
             night2: 0,
-            night3: 5,
-            night4: 7,
-            night5: 10,
-            night6: 14,
+            night3: 4,
+            night4: 6,
+            night5: 8,
+            night6: 11,
             night7: 0,
         }
     },
@@ -204,9 +204,9 @@ let characters = [
             night1: 0,
             night2: 0,
             night3: 0,
-            night4: 3,
-            night5: 7,
-            night6: 10,
+            night4: 2,
+            night5: 5,
+            night6: 8,
             night7: 0,
         }
     }
@@ -247,6 +247,10 @@ let settingsMenu = [
                 text: "Reduce Flashing Lights",
                 value: false
             },
+            cameraFlashlight: {
+                text: "Require Camera Flashlight in All Modes",
+                value: true
+            },
         }
     },
     {
@@ -255,6 +259,10 @@ let settingsMenu = [
         volumeControl: {
             masterVolume: {
                 text: "Master Volume",
+                value: 1
+            },
+            uiVolume: {
+                text: "UI Volume",
                 value: 1
             },
             gameVolume: {
@@ -268,6 +276,16 @@ let settingsMenu = [
             ambienceVolume: {
                 text: "Ambience Volume",
                 value: 1
+            }
+        }
+    },
+    {
+        name: "Display",
+        class: "DSP",
+        displayControl: {
+            brightness: {
+                text: "Brightness",
+                value: 100
             }
         }
     },
@@ -353,13 +371,15 @@ let extras = {
 }
 
 let soundEffects = {
-    gameSounds: {
+    uiSounds: {
         click: new Audio("files/sounds/sfx/cam_change.mp3"),
-        door: new Audio("files/sounds/sfx/door_close.mp3"),
         cameraFlip: new Audio("files/sounds/sfx/cam.mp3"),
+        powerOutageDoorSFX: new Audio("files/sounds/sfx/disabledclick.mp3"),
+    },
+    gameSounds: {
+        door: new Audio("files/sounds/sfx/door_close.mp3"),
         lightSFX: new Audio("files/sounds/sfx/lighthum.mp3"),
         powerOutageSFX: new Audio("files/sounds/sfx/poweroutage.mp3"),
-        powerOutageDoorSFX: new Audio("files/sounds/sfx/disabledclick.mp3"),
         gameOver: new Audio("files/sounds/sfx/gameover.mp3"),
         sixAM: new Audio("files/sounds/sfx/6am.mp3"),
         shortcircuit: new Audio("files/sounds/sfx/shortcircuit.mp3"),
@@ -486,6 +506,7 @@ let camSEnable = false
 let lButEnable = false
 let viewEnding = false
 let twentyMode = false
+let nightmareMode = false
 let powerOutage = false
 let leftDoorClose = false
 let rightDoorClose = false
@@ -502,8 +523,12 @@ let powerInterval
 let boxInterval
 let chargeInterval
 let jumpScareTimeout
+let robertWindowTimeout
+let robertWindowScareMinute = null
 let camTimeOut
 let camEffect
+let camEffectVersion = 0
+let newspaperTimeout
 let currentCam
 let settingText
 let extraText
@@ -514,7 +539,9 @@ const doSoundPlay = (category, sound, type, isLoop) => {
     let audioObject = settingsMenu.findIndex(item => item.name == "Audio");
     let audio = soundEffects[category][sound]
     let master = settingsMenu[audioObject].volumeControl.masterVolume.value
-    if(category == "gameSounds"){
+    if(category == "uiSounds"){
+        audio.volume = settingsMenu[audioObject].volumeControl.uiVolume.value * master
+    }else if(category == "gameSounds"){
         audio.volume = settingsMenu[audioObject].volumeControl.gameVolume.value * master
     }else if(category == "characterSounds"){
         audio.volume = settingsMenu[audioObject].volumeControl.characterVolume.value * master
@@ -549,6 +576,12 @@ const clearMain = () => {
     clearInterval(boxInterval)
     clearInterval(chargeInterval)
     clearTimeout(jumpScareTimeout)
+    clearTimeout(robertWindowTimeout)
+    robertWindowScareMinute = null
+    clearTimeout(camTimeOut)
+    clearTimeout(camEffect)
+    camEffectVersion++
+    clearTimeout(newspaperTimeout)
     clearInterval(intervalId)
     for(let i = 0; i < Object.keys(soundEffects).length; i++){
         for(let e = 0; e < Object.keys(soundEffects[Object.keys(soundEffects)[i]]).length; e++){
@@ -606,6 +639,9 @@ const clearMain = () => {
 }
 
 const loadTextures = (type) => {
+    if(type !== "progressBar"){
+        requestLandscapeMode()
+    }
     for(let i = 0; i < Object.keys(images).length; i++){
         for(let e = 0; e < images[Object.keys(images)[i]].length; e++){
             if(type == "progressBar"){
@@ -616,9 +652,37 @@ const loadTextures = (type) => {
                 img.onload = function() {
                     doProgressBar()
                 };
+                img.onerror = function() {
+                    console.error(`Failed to load game asset: ${img.src}`)
+                    doProgressBar()
+                };
             }
         }
     }
+}
+
+const requestLandscapeMode = () => {
+    if(!window.matchMedia("(max-width: 900px) and (pointer: coarse)").matches){
+        return
+    }
+
+    const orientation = screen.orientation
+    if(!orientation || typeof orientation.lock !== "function"){
+        body.classList.add("landscape-required")
+        return
+    }
+
+    const lockLandscape = () => orientation.lock("landscape")
+    const fullscreen = document.fullscreenElement
+        ? Promise.resolve()
+        : document.documentElement.requestFullscreen
+            ? document.documentElement.requestFullscreen()
+            : Promise.reject(new Error("Fullscreen is unavailable"))
+
+    fullscreen
+        .then(lockLandscape)
+        .then(() => body.classList.remove("landscape-required"))
+        .catch(() => body.classList.add("landscape-required"))
 }
 
 const doProgressBar = () => {
@@ -640,44 +704,51 @@ const doProgressBar = () => {
 
 //CHANGE SCENE
 
-const newGame = (choose) => {   
-    if(choose == 0){
-        newsPaperView = !newsPaperView
-        gamePlay.innerHTML +=`
-        <div class="newspaper"></div>`
-        setTimeout(() => {
-            document.querySelector(".newspaper").classList.add("visible")
-        }, 0);
+const newGame = (choose) => {
+    if(choose === 0){
+        newsPaperView = true
+        gamePlay.innerHTML += `<div class="newspaper"></div>`
+        requestAnimationFrame(() => {
+            document.querySelector(".newspaper")?.classList.add("visible")
+        })
+        newspaperTimeout = setTimeout(() => {
+            if(newsPaperView){
+                gameData.night = 1
+                doNightShow()
+            }
+        }, 3000)
     }else{
         gameData.night = 1
-        newsPaperView = !newsPaperView
+        newsPaperView = false
         doNightShow()
     }
-    document.addEventListener("keydown", function(event) {
-        if(event.key = "String" && newsPaperView){
-            newGame(1)
-        }
-    })
 }
 
 const doMenu = () => {
     officeView = false
     twentyMode = false
+    nightmareMode = false
     currentNight = 0
     clearMain()
     gamePlay.innerHTML = `
         <div class="stars"></div>
         <div class="MMenu">
-            <h1 class="title">Five Night's at KITM</h1>
             <div class="MMenuCharacter"></div>
+            <h1 class="title">Five Nights<br>at KITM</h1>
+            <p class="menu-subtitle">A STUDENT-MADE NIGHT SHIFT</p>
             <div class="MMSelector">
                 <p class="NG text">New Game</p>
+                <p class="CN text">Custom Night</p>
+                <p class="NM text">Nightmare</p>
             </div>
+            <p class="menu-version">VERSION 2</p>
         </div>
-        <div class="settings-button">Settings</div>`
+        `
     copyRight.innerHTML = `
-        <p class="Name">Oskaras Venzlauskas GJSM23</p>`
-    tabName.innerHTML = `Five Night's at KITM`
+        <p class="Name">Original game by Oskaras Venzlauskas GJSM23</p>
+        <p class="Name">Edited by KITM.dev team</p>
+        <p class="Name">This version is not the original game</p>`
+    tabName.innerHTML = `Five Nights at KITM`
 
     for(let i = 0; i < Object.values(gameData.stars).length; i++){
         if(gameData.stars[`star${i + 1}`]){
@@ -688,7 +759,7 @@ const doMenu = () => {
     body.style.background = `url(files/images/camera/static.gif)`
     body.style.backgroundSize = `100% 100%`
     gamePlay.style.background = ``
-    gamePlay.style.backdropFilter = `brightness(0.5)`
+    gamePlay.style.backdropFilter = `brightness(0.82)`
     doMenuImg()
     doSoundPlay("ambienceSounds", "mMTheme", "play", true)
 
@@ -704,6 +775,10 @@ const doMenu = () => {
         document.querySelector(".MMSelector").innerHTML += `
         <p class="EXT text">Extra </p>`
     }
+    document.querySelector(".MMSelector").innerHTML += `
+        <p class="SET text">Settings</p>
+        <p class="CRD text">Credits</p>
+        <a class="REPORT text" href="https://discord.kitm.dev" target="_blank" rel="noopener noreferrer">Report an issue</a>`
 
 
     document.querySelector(".MMSelector").addEventListener("click", (e) => {
@@ -712,72 +787,114 @@ const doMenu = () => {
             newGame(0)
         }else if(classes[0] == "CTN"){
             doNightShow("continue")
+        }else if(classes[0] == "CN"){
+            extraCount = 2
+            doExtra()
+        }else if(classes[0] == "NM"){
+            doNightShow("nightmare")
         }else if(classes[0] == "night-six"){
             doNightShow("night-6")
         }else if(classes[0] == "EXT"){
             doExtra()
+        }else if(classes[0] == "SET"){
+            doSettings()
+        }else if(classes[0] == "CRD"){
+            doCredits()
         }
-    });
-
-    document.querySelector(".settings-button").addEventListener("click", () => {
-        doSettings()
     });
 
     document.querySelectorAll(".text").forEach(btn => {
         btn.addEventListener("mouseover", () => {
-            doSoundPlay("gameSounds", "click", "loadPlay")
+            doSoundPlay("uiSounds", "click", "loadPlay")
         });
     });
 }
 
+const doCredits = () => {
+    if(document.querySelector(".credits-menu")){
+        return
+    }
+    const credits = document.createElement("div")
+    credits.className = "credits-menu"
+    credits.innerHTML = `
+        <div class="credits-card">
+            <h2>CREDITS</h2>
+            <p>Original student creator</p>
+            <strong>Oskaras Venzlauskas | GJSM23</strong>
+            <p>Edited by</p>
+            <strong>KITM.dev team</strong>
+            <p>Version note</p>
+            <strong>This version is not the original game.</strong>
+            <button type="button" class="credits-back">BACK</button>
+        </div>`
+    gamePlay.appendChild(credits)
+    credits.querySelector(".credits-back").addEventListener("click", () => credits.remove())
+}
+
 const doMenuImg = () => {
-    let chrImgRight = 0
-    let chrImgBottom = 0
-    let zIndex = characters.length
+    const menuLayout = [
+        { left: "41%", width: "44%", height: "112%", zIndex: 4 },
+        { left: "0%", width: "32%", height: "82%", zIndex: 1 },
+        { left: "19%", width: "32%", height: "78%", zIndex: 2 },
+        { left: "69%", width: "32%", height: "84%", zIndex: 2 }
+    ]
+
     for(let i = 0; i < characters.length; i++){
-        if(gameData.night > i + 1){
-            let character = `char${i}-img`
-            document.querySelector(".MMenuCharacter").innerHTML += `<div class="${character} MMenuChr-img"></div>`
-            document.querySelector(`.${character}`).style.background = `url(${characters[i].mMImage})`
-            document.querySelector(`.${character}`).style.backgroundPosition = `center top`
-            document.querySelector(`.${character}`).style.backgroundSize = `150% 150%`
-            document.querySelector(`.${character}`).style.filter = `brightness(${1 / (characters.length / zIndex)})`
-            document.querySelector(`.${character}`).style.bottom = `${chrImgBottom}%`
-            document.querySelector(`.${character}`).style.right = `${chrImgRight}%`
-            document.querySelector(`.${character}`).style.zIndex = `${zIndex}`
-            chrImgRight += 35 / zIndex
-            chrImgBottom -= 25 / zIndex
-            zIndex -= 1
-        }
+        const characterClass = `char${i}-img`
+        const layout = menuLayout[i]
+        document.querySelector(".MMenuCharacter").innerHTML +=
+            `<div class="${characterClass} MMenuChr-img"></div>`
+        const characterImage = document.querySelector(`.${characterClass}`)
+        characterImage.style.backgroundImage = `url(${characters[i].mMImage})`
+        characterImage.style.left = layout.left
+        characterImage.style.width = layout.width
+        characterImage.style.height = layout.height
+        characterImage.style.bottom = "0"
+        characterImage.style.zIndex = `${layout.zIndex}`
     }
 }
 
 const doNightShow = (type) => {
     clearMain()
     if(type == "night-6"){
+        nightmareMode = false
         currentNight = 6
+    }else if(type == "nightmare"){
+        nightmareMode = true
+        currentNight = 7
     }else if(type == "custom-night"){
+        nightmareMode = false
         currentNight = 7
     }else{
+        nightmareMode = false
         currentNight = gameData.night
         currentNight = Math.min(currentNight, 5)
     }
+    const nightTitle = nightmareMode ? "NIGHTMARE" : `Night ${currentNight}`
     gamePlay.innerHTML = `
         <div class="nightShow">
-            <h1>Night ${currentNight}</h1>
+            <h1>${nightTitle}</h1>
             <p>12:00 AM</p>
+            ${nightmareMode ? `<p class="nightmare-details">ALL CHARACTERS ACTIVE · AI 20</p>` : ``}
         </div>`
-    tabName.innerHTML = `Night ${currentNight}`
+    tabName.innerHTML = nightTitle
     setTimeout(() => {
         doOffice()
     }, 2500);
+}
+
+const getCharacterDifficulty = (character) => {
+    if(nightmareMode){
+        return 20
+    }
+    return character.difficulty[`night${currentNight}`] || 0
 }
 
 const doTwentyCheck = () => {
     let twentyModeCheck = 0
     let cheatCheck = 0
     for(let i = 0; i < characters.length; i++){
-        if(characters[i].difficulty[`night${currentNight}`] >= 20){
+        if(getCharacterDifficulty(characters[i]) >= 20){
             twentyModeCheck++
         }
     }
@@ -797,10 +914,13 @@ const doOffice = () => {
         currentNight = gameData.night
         currentNight = Math.min(currentNight, 5)
     }
+    const cameraFlashlightEnabled = settingsMenu[0].gameplayControl.cameraFlashlight.value
     gamePlay.innerHTML = `
         <div class="robert"></div>
+        <div class="robert-window robert-window-left"></div>
+        <div class="robert-window robert-window-right"></div>
         <div class="timer">
-            <h3 class="night">Night ${currentNight}</h3>
+            <h3 class="night">${nightmareMode ? "Nightmare" : `Night ${currentNight}`}</h3>
             <p class="time">${doTimerHour(gameTime)}:${doTimerSec(Math.floor(((gameTime * 6) % 360) / 6))} AM</p>
         </div>
         <p class="power-number-lost"></p>
@@ -839,7 +959,7 @@ const doOffice = () => {
         <div class="light-div"></div>
         <div class="camera"></div>
         <div class="cam-hover"></div>
-        <div class="cam-screen">
+        <div class="cam-screen ${cameraFlashlightEnabled ? "camera-flashlight-mode" : ""}">
             <div class="music-box">
                 <div class="circle"></div>
                 <div class="music-button">Hold to Maintain Power in building</div>
@@ -857,7 +977,13 @@ const doOffice = () => {
                 </div>
                 <div class="map"></div>
             </div>
+            ${cameraFlashlightEnabled ? `<button type="button" class="camera-flashlight-button" aria-label="Hold to illuminate the camera feed" aria-pressed="false">HOLD TO LIGHT</button>` : ""}
         </div>`
+
+    const firstEligibleMinute = gameTime + 1
+    robertWindowScareMinute = firstEligibleMinute < 360 && Math.random() < 0.001
+        ? firstEligibleMinute + Math.floor(Math.random() * (360 - firstEligibleMinute))
+        : null
     
     if(extras.cheats[0].enable){
         gameSpeed = 0.5
@@ -868,6 +994,7 @@ const doOffice = () => {
     }
     document.querySelector(".calender-day").style.background = `url(files/images/office/calender/0${currentNight}.png)`
     document.querySelector(".calender-day").style.backgroundSize = `200% 100%`
+    document.querySelector(".calender-day").style.backgroundPosition = `50% 50%`
     doMoveInterval()
     changeCamFloor()
     doFlash("officeMove")
@@ -923,6 +1050,31 @@ const doOffice = () => {
         changeCamFloor()
     });
 
+    const cameraScreen = document.querySelector(".cam-screen")
+    const cameraLightButton = document.querySelector(".camera-flashlight-button")
+    if(cameraLightButton){
+        cameraLightButton.addEventListener("pointerdown", event => {
+            event.preventDefault()
+            cameraLightButton.setPointerCapture(event.pointerId)
+            setCameraFlashlight(true)
+        })
+        cameraLightButton.addEventListener("pointerup", () => setCameraFlashlight(false))
+        cameraLightButton.addEventListener("pointercancel", () => setCameraFlashlight(false))
+        cameraLightButton.addEventListener("lostpointercapture", () => setCameraFlashlight(false))
+    }
+    cameraScreen.addEventListener("pointerdown", event => {
+        if(!settingsMenu[0].gameplayControl.cameraFlashlight.value
+            || event.target.closest(".radar, .music-box, .camera-flashlight-button")){
+            return
+        }
+        event.preventDefault()
+        cameraScreen.setPointerCapture(event.pointerId)
+        setCameraFlashlight(true)
+    })
+    cameraScreen.addEventListener("pointerup", () => setCameraFlashlight(false))
+    cameraScreen.addEventListener("pointercancel", () => setCameraFlashlight(false))
+    cameraScreen.addEventListener("lostpointercapture", () => setCameraFlashlight(false))
+
     document.querySelector(".door-button-left").addEventListener("click", () => {
         if(!powerOutage){
             leftDoorClose = !leftDoorClose
@@ -937,23 +1089,34 @@ const doOffice = () => {
         doDoorClose(rightDoorClose, "door-right", "door-button-right")
     });
 
-    document.querySelector(".left").addEventListener("mouseenter", event => {
-        mouseOver = true
-        changePosLeft()
-    });
+    const bindOfficeMove = (selector, move) => {
+        const control = document.querySelector(selector)
+        control.addEventListener("pointerenter", event => {
+            if(event.pointerType === "mouse"){
+                mouseOver = true
+                move()
+            }
+        })
+        control.addEventListener("pointerdown", event => {
+            if(event.pointerType !== "mouse"){
+                event.preventDefault()
+                mouseOver = true
+                move()
+            }
+        })
+        control.addEventListener("pointerleave", () => {
+            mouseOver = false
+        })
+        control.addEventListener("pointerup", () => {
+            mouseOver = false
+        })
+        control.addEventListener("pointercancel", () => {
+            mouseOver = false
+        })
+    }
 
-    document.querySelector(".left").addEventListener("mouseleave", event => {
-        mouseOver = false
-    });
-
-    document.querySelector(".right").addEventListener("mouseenter", event => {
-        mouseOver = true
-        changePosRight()
-    });
-
-    document.querySelector(".right").addEventListener("mouseleave", event => {
-        mouseOver = false
-    });
+    bindOfficeMove(".left", changePosLeft)
+    bindOfficeMove(".right", changePosRight)
 }
 
 const doBox = () => {
@@ -1017,27 +1180,30 @@ const doBox = () => {
             doBoxAlert()
         }, 1000)
         if(!officeView){
-            document.querySelector('.music-button').addEventListener("mousedown", () => {
+            document.querySelector('.music-button').addEventListener("pointerdown", event => {
                 if(camTabOpen){
                     holdingDown = true
+                    event.preventDefault()
                 }
             })
 
-            document.querySelector('.music-button').addEventListener("mouseenter", () => {
+            document.querySelector('.music-button').addEventListener("pointerenter", () => {
                 if(camTabOpen){
                     chargingBox = true
                 }
             })
 
-            document.querySelector('.music-button').addEventListener("mouseup", () => {
+            document.querySelector('.music-button').addEventListener("pointerup", () => {
                 holdingDown = false
             })
 
-            document.querySelector('.music-button').addEventListener("mouseleave", () => {
+            document.querySelector('.music-button').addEventListener("pointerleave", () => {
                 holdingDown = false
+                chargingBox = false
             })
 
-            document.querySelector('.music-button').addEventListener("mouseleave", () => {
+            document.querySelector('.music-button').addEventListener("pointercancel", () => {
+                holdingDown = false
                 chargingBox = false
             })
         }
@@ -1045,14 +1211,15 @@ const doBox = () => {
 }
 
 const doBoxAlert = () => {
+    const musicBoxRoom = document.querySelector(".r22")
     if(boxWind <= 45 && !boxFlash){
         boxFlash = !boxFlash
         if(boxFlash){
             if(cameraFloor == 0){
                 document.querySelector('.change-floor-button').style.border = `0.2vmax solid red`
             }
-            if(currentCam !== `r22` && camSEnable){
-                document.querySelector('.r22').style.border = `0.2vmax solid red`
+            if(currentCam !== `r22` && camSEnable && musicBoxRoom){
+                musicBoxRoom.style.border = `0.2vmax solid red`
             }
             if(!camSEnable){
                 document.querySelector('.cam-hover').style.filter = `opacity(0.5) saturate(2) brightness(1)`
@@ -1067,7 +1234,9 @@ const doBoxAlert = () => {
             boxFlash = !boxFlash
             document.querySelector('.change-floor-button').style.border = `0.2vmax solid white`
             document.querySelector('.cam-hover').style.filter = `opacity(0.5) saturate(0) brightness(5)`
-            document.querySelector('.r22').style.border = `0.2vmax solid white`
+            if(musicBoxRoom){
+                musicBoxRoom.style.border = `0.2vmax solid white`
+            }
             document.querySelector('.music-button').style.border = `0.25vmax solid rgb(0, 125, 0)`
         }
         document.querySelector('.circle').style.background = `conic-gradient(rgba(255, 255, 255, 1) 0deg ${boxWind}deg, rgba(255, 255, 255, 0) 0deg 360deg)`;
@@ -1236,105 +1405,104 @@ const doEnding = (type) => {
 //SETTINGS
 
 const doSettings = () => {
-    if(!settingsView){
-        settingsMenu.find(section => section.name == `Game Data`).dataCheck = 0
-        settingsView = !settingsView
-        document.querySelector(".settings").style.display = `flex`
-        document.querySelector(".settings").innerHTML = `
-            <div class="settings-text">
-                <div class="settings-selector"></div>
+    if(settingsView){
+        closeSettings()
+        return
+    }
+
+    settingsMenu.find(section => section.name == "Game Data").dataCheck = 0
+    settingsView = true
+    const settings = document.querySelector(".settings")
+    settings.style.display = "flex"
+    settings.innerHTML = `
+        <section class="settings-panel" aria-label="Game settings">
+            <header class="settings-header">
+                <div>
+                    <p class="settings-kicker">NIGHT SHIFT SETTINGS</p>
+                    <h2>SETTINGS</h2>
+                    <p class="settings-current-category"></p>
+                </div>
+                <button class="settings-close" type="button" aria-label="Close settings">×</button>
+            </header>
+            <div class="settings-layout">
+                <nav class="settings-text" aria-label="Settings categories">
+                    <div class="settings-selector"></div>
+                </nav>
+                <div class="settings-container"></div>
             </div>
-            <div class="settings-container"></div>`
+            <footer class="settings-footer">
+                <span>Changes apply immediately</span>
+                <button class="settings-done" type="button">DONE</button>
+            </footer>
+        </section>`
 
-        for(let i = 0; i <= settingsMenu.length; i++){
-            if(i !== settingsMenu.length){
-                document.querySelector(".settings-selector").innerHTML += `<p class="${settingsMenu[i].class} text">${settingsMenu[i].name}</p>`
-            }else{
-                document.querySelector(".settings-selector").innerHTML += `<p class="Exit text">Exit</p>`
-            }
+    for(let i = 0; i < settingsMenu.length; i++){
+        document.querySelector(".settings-selector").innerHTML +=
+            `<button type="button" class="setting-tab" data-setting-index="${i}">${settingsMenu[i].name}</button>`
+        settingText = settingsMenu[i].name
+        switch(i){
+            case 0:
+                doGPSChange()
+                break
+            case 1:
+                doVolumeSlider()
+                break
+            case 2:
+                doBrightnessSlider()
+                break
+            case 3:
+                doKeybinds()
+                break
+            case 4:
+                doGameData()
+                break
         }
-
-        for(let i = 0; i < settingsMenu.length; i++){
-            settingText = settingsMenu[i].name
-            switch(i){
-                case 0:
-                    doGPSChange()
-                    break
-                case 1:
-                    doVolumeSlider()
-                    break
-                case 2:
-                    doKeybinds()
-                    break
-                case 3:
-                    doGameData()
-                    break
-            }
-        }
-
-        doSettingSelect(settingCount, true)
-
-        document.querySelectorAll(".text").forEach(btn => {
-            btn.addEventListener("mouseover", () => {
-                doSoundPlay("gameSounds", "click", "loadPlay")
-            });
-        });
-
-        window.addEventListener("wheel", doSetScrollFunc);
-
-        document.querySelector(".settings-selector").addEventListener("mouseup", (event) => {
-            let children = document.querySelector(".settings-selector").children
-            let number = Array.from(children).indexOf(event.target)
-            doSettingSelect(number)
-        });
-    }else{
-        settingsView = !settingsView
-        document.querySelector(".settings").innerHTML = ``
-        document.querySelector(".settings").style.display = `none`
     }
+
+    doSettingSelect(settingCount)
+
+    settings.querySelector(".settings-close").addEventListener("click", closeSettings)
+    settings.querySelector(".settings-done").addEventListener("click", closeSettings)
+    settings.querySelector(".settings-selector").addEventListener("click", (event) => {
+        const tab = event.target.closest("[data-setting-index]")
+        if(tab){
+            doSettingSelect(Number(tab.dataset.settingIndex))
+        }
+    })
+
+    settings.querySelectorAll(".setting-tab").forEach(btn => {
+        btn.addEventListener("mouseover", () => {
+            doSoundPlay("uiSounds", "click", "loadPlay")
+        })
+    })
 }
 
-const doSetScrollFunc = (event) => {
-    let container = document.querySelector(".settings-container");
-    let height = container.scrollHeight;
-    let pos = container.scrollTop;
-    let hCalc = height / extras.extraOp.length - 1;
-    let currentEvent = Math.floor(pos / hCalc);
-    let cEFwrd = Math.floor((pos + hCalc / 1.25) / hCalc);
-    if(currentEvent < cEFwrd && event.deltaY < 0){
-        doSettingSelect(cEFwrd - 1)
-    }else if(currentEvent < cEFwrd && event.deltaY > 0){
-        doSettingSelect(cEFwrd)
-    }
+const closeSettings = () => {
+    settingsView = false
+    document.querySelector(".settings").innerHTML = ""
+    document.querySelector(".settings").style.display = "none"
+    tabName.textContent = officeView
+        ? (nightmareMode ? "Nightmare" : `Night ${currentNight}`)
+        : "Five Nights at KITM"
 }
 
-const doSettingSelect = (num, isFirst) => {
-    settingCount = Math.max(0, Math.min(settingCount, settingsMenu.length - 1));
-    if(extras.extraOp.length > num){
-        let child = Array.from(document.querySelector(".settings-selector").children)
-        let classFind = Array.from(document.querySelector(".settings-container").children)[num].classList[1]
-        for(let i = 0; i < extras.extraOp.length; i++){
-            if(child[i].classList.contains("enabled")){
-                child[i].classList.toggle("enabled")
-                child[i].classList.toggle("text")
-            }
-        }
-        settingCount = num
-        child[num].classList.toggle("enabled")
-        child[num].classList.toggle("text")
-        tabName.innerHTML = Object.values(settingsMenu)[num].name
-        if(!isFirst && isFirst !== "scroll"){
-            document.querySelector(`.${classFind}`).scrollIntoView({
-                behavior: 'smooth'
-            });
-        }else if(isFirst && isFirst !== "scroll"){
-            document.querySelector(`.${classFind}`).scrollIntoView({});
-        }
-    }else{
-        doSettings()
-        tabName.innerHTML = `Five Night's at KITM`
-        window.removeEventListener("wheel", doSetScrollFunc);
+const doSettingSelect = (num) => {
+    if(!Number.isInteger(num) || num < 0 || num >= settingsMenu.length){
+        return
     }
+
+    const tabs = Array.from(document.querySelector(".settings-selector").children)
+    const panels = Array.from(document.querySelector(".settings-container").children)
+    settingCount = num
+    tabs.forEach((tab, index) => {
+        tab.classList.toggle("active", index === num)
+        tab.setAttribute("aria-current", index === num ? "page" : "false")
+    })
+    panels.forEach((panel, index) => {
+        panel.classList.toggle("active", index === num)
+    })
+    document.querySelector(".settings-current-category").textContent = settingsMenu[num].name
+    tabName.textContent = settingsMenu[num].name
 }
 
 const doVolumeSlider = () => {
@@ -1345,37 +1513,61 @@ const doVolumeSlider = () => {
 
     document.querySelector(`.doVolumeSlider`).innerHTML += `<h1>${settingText}</h1>`
     document.querySelector(`.doVolumeSlider`).innerHTML += `<div class="volume-slider-master"></div>`
-    document.querySelector(`.volume-slider-master`).innerHTML += `
-        <div class="volume-main ${Object.keys(section.volumeControl)[0]}">
-                <p>${section.volumeControl[Object.keys(section.volumeControl)[0]].text}</p>
-                <input type="number" id="volume-input-${Object.keys(section.volumeControl)[0]}" min="0"/><p>%</p>
-                <p class="volume-button volume-add">+</p>
-                <p class="volume-button volume-remove">-</p>
-        </div>`
+    const volumeKeys = Object.keys(section.volumeControl)
+    const createVolumeInput = (key) => `
+        <label class="volume-main ${key}" for="volume-input-${key}">
+            <span>${section.volumeControl[key].text}</span>
+            <input type="range" id="volume-input-${key}" min="0" max="100" step="1"
+                aria-label="${section.volumeControl[key].text}">
+            <output id="volume-output-${key}" for="volume-input-${key}">100%</output>
+        </label>`
+    document.querySelector(".volume-slider-master").innerHTML =
+        createVolumeInput(volumeKeys[0])
     document.querySelector(`.doVolumeSlider`).innerHTML += `<div class="volume-slider"></div>`
-    for(let i = 1; i < Object.keys(section.volumeControl).length; i++){
-        document.querySelector(`.volume-slider`).innerHTML += `
-            <div class="volume-main ${Object.keys(section.volumeControl)[i]}">
-                    <p>${section.volumeControl[Object.keys(section.volumeControl)[i]].text}</p>
-                    <input type="number" id="volume-input-${Object.keys(section.volumeControl)[i]}" min="0"/><p>%</p>
-                    <p class="volume-button volume-add">+</p>
-                    <p class="volume-button volume-remove">-</p>
-            </div>`
+    for(let i = 1; i < volumeKeys.length; i++){
+        document.querySelector(".volume-slider").innerHTML +=
+            createVolumeInput(volumeKeys[i])
     }
 
-    for(let i = 0; i < Object.keys(section.volumeControl).length; i++){
-        doVolumeChange("start", `${Object.keys(section.volumeControl)[i]}`, section.volumeControl[Object.keys(section.volumeControl)[i]].value)
-
-        document.querySelector(`.${Object.keys(section.volumeControl)[i]}`).addEventListener("input", () => {
-            doVolumeChange("typein", Object.keys(section.volumeControl)[i], section.volumeControl[Object.keys(section.volumeControl)[i]].value)
-        });
-
-        document.querySelectorAll(`.${Object.keys(section.volumeControl)[i]} .volume-button`).forEach(btn => {
-            btn.addEventListener("click", () => {
-                doVolumeChange(btn.textContent, Object.keys(section.volumeControl)[i], section.volumeControl[Object.keys(section.volumeControl)[i]].value)
-            });
-        });
+    for(const key of volumeKeys){
+        const input = document.querySelector(`#volume-input-${key}`)
+        doVolumeChange("start", key, section.volumeControl[key].value)
+        input.addEventListener("input", () => {
+            doVolumeChange("typein", key, input.value)
+        })
     }
+}
+
+const doBrightnessSlider = () => {
+    const section = settingsMenu.find(section => section.name == "Display")
+    const newDiv = document.createElement("div")
+    newDiv.classList.add("settings-show", "doBrightnessSlider")
+    newDiv.innerHTML = `
+        <h1>Display</h1>
+        <p class="settings-description">Adjust the brightness of the game.</p>
+        <div class="volume-slider-master">
+            <label class="volume-main brightness-main" for="brightness-input">
+                <span>Brightness</span>
+                <input type="range" id="brightness-input" min="50" max="150" step="1"
+                    aria-label="Brightness">
+                <output id="brightness-output" for="brightness-input">100%</output>
+            </label>
+        </div>`
+    document.querySelector(".settings-container").appendChild(newDiv)
+
+    const input = newDiv.querySelector("#brightness-input")
+    const output = newDiv.querySelector("#brightness-output")
+    input.value = section.displayControl.brightness.value
+
+    const updateBrightness = () => {
+        const value = Number(input.value)
+        section.displayControl.brightness.value = value
+        output.value = `${value}%`
+        body.style.setProperty("--game-brightness", value / 100)
+    }
+
+    input.addEventListener("input", updateBrightness)
+    updateBrightness()
 }
 
 const doVolumeChange = (type, classVolume, value) => {
@@ -1385,23 +1577,18 @@ const doVolumeChange = (type, classVolume, value) => {
         tempValue = value * 100
         tempValue = Number(Math.round(Math.min(100, Math.max(0, tempValue))))
         document.querySelector(`.${classVolume} #volume-input-${classVolume}`).value = tempValue
+        document.querySelector(`#volume-output-${classVolume}`).value = `${tempValue}%`
         return
     }
-    if(type !== "typein"){
-        tempValue = value * 100
-        if(type == "-"){
-            tempValue -= 1
-        }else{
-            tempValue += 1
-        }
-    }else{
-        tempValue = document.querySelector(`.${classVolume} #volume-input-${classVolume}`).value
-        tempValue = tempValue.replace(/\D/g, "");
+    tempValue = Number(value)
+    if(!Number.isFinite(tempValue)){
+        return
     }
     tempValue = Number(Math.round(Math.min(100, Math.max(0, tempValue))))
     document.querySelector(`.${classVolume} #volume-input-${classVolume}`).value = tempValue
+    document.querySelector(`#volume-output-${classVolume}`).value = `${tempValue}%`
     section.volumeControl[classVolume].value = tempValue / 100
-    doSoundPlay("gameSounds", "click", "loadPlay")
+    doSoundPlay("uiSounds", "click", "loadPlay")
     if(classVolume !== "masterVolume"){
         for(let i = 0; i < Object.keys(soundEffects[`${classVolume.split("Volume")[0]}Sounds`]).length; i++){
             doSoundPlay(`${classVolume.split("Volume")[0]}Sounds`, Object.keys(soundEffects[`${classVolume.split("Volume")[0]}Sounds`])[i], "refresh")
@@ -1422,22 +1609,33 @@ const doGPSChange = () => {
     let section = settingsMenu.find(section => section.name == `${settingText}`);
 
     document.querySelector(`.set-${settingText}`).innerHTML += `<h1>${settingText}</h1>`
+    if(section.name == "Gameplay"){
+        document.querySelector(`.set-${settingText}`).innerHTML +=
+            `<p class="settings-description">Turn this off to view camera feeds without holding the flashlight.</p>`
+    }
     document.querySelector(`.set-${settingText}`).innerHTML += `<div class="gpSettings-master"></div>`
     for(let i = 0; i < Object.keys(section.gameplayControl).length; i++){
+        const key = Object.keys(section.gameplayControl)[i]
+        const control = section.gameplayControl[key]
         document.querySelector(`.gpSettings-master`).innerHTML += `
-            <div class="gpSetting ${Object.keys(section.gameplayControl)[i]}">
-                    <p>${section.gameplayControl[Object.keys(section.gameplayControl)[i]].text}</p><div class="switch"></div>
-            </div>`
-        if(section.gameplayControl[Object.keys(section.gameplayControl)[i]].value){
-            document.querySelector(`.${Object.keys(section.gameplayControl)[i]} .switch`).classList.add("enabled")
-        }
+            <button type="button" class="gpSetting ${key}" aria-pressed="${control.value}">
+                <span>${control.text}</span><span class="switch" aria-hidden="true"></span>
+            </button>`
     }
     document.querySelectorAll(`.gpSettings-master .gpSetting`).forEach(btn => {
         btn.addEventListener("click", (event) => {
-            let classDiv = event.currentTarget.classList[1]
-            section.gameplayControl[classDiv].value = !section.gameplayControl[classDiv].value
-            document.querySelector(`.${classDiv} .switch`).classList.toggle("enabled")
-            doSoundPlay("gameSounds", "click", "loadPlay")
+            const controlKey = event.currentTarget.classList[1]
+            const control = section.gameplayControl[controlKey]
+            control.value = !control.value
+            event.currentTarget.setAttribute("aria-pressed", control.value)
+            if(controlKey == "cameraFlashlight"){
+                const cameraScreen = document.querySelector(".cam-screen")
+                if(cameraScreen){
+                    cameraScreen.classList.toggle("camera-flashlight-mode", control.value)
+                    setCameraFlashlight(false)
+                }
+            }
+            doSoundPlay("uiSounds", "click", "loadPlay")
         });
     });
 }
@@ -1504,11 +1702,13 @@ const changePos = () => {
         document.querySelector(".cam-hover").style.display = `none`
     }
     officePos = Math.min(100, Math.max(0, officePos));
-    document.querySelector(".calender-day").style.backgroundPosition = `${officePos}%`
-    document.querySelector(".office-front-calendar").style.backgroundPosition = `${officePos}%`
-    document.querySelector(".office-front").style.backgroundPosition = `${officePos}%`
-    if(officeLight){
-        document.querySelector(".office-back").style.backgroundPosition = `${officePos}%`
+    const officeBackgroundPosition = `${officePos}% center`
+    document.querySelectorAll(".office-back, .office-front, .office-front-calendar").forEach(layer => {
+        layer.style.backgroundPosition = officeBackgroundPosition
+    })
+    const calendarDay = document.querySelector(".calender-day")
+    if(calendarDay){
+        calendarDay.style.backgroundPosition = `${officePos}% 50%`
     }
     for(let i = 0; i < characters.length; i++){
         animOffice(i)
@@ -1538,7 +1738,7 @@ const doDoorClose = (type, door, button) => {
             doSoundPlay("gameSounds", "door", "loadPlay")
         }
     }else{
-        doSoundPlay("gameSounds", "powerOutageDoorSFX", "loadPlay")
+        doSoundPlay("uiSounds", "powerOutageDoorSFX", "loadPlay")
     }
 }
 
@@ -1598,6 +1798,7 @@ const enableCams = () => {
     if(!powerOutage){
         clearTimeout(camTimeOut);
         if(camTabOpen && cameraMO){
+            setCameraFlashlight(false)
             document.querySelector(".camera").style.top = `100%`
             document.querySelector(".camera").style.transform = `scale(0.9)`
             camSEnable = false
@@ -1615,7 +1816,21 @@ const enableCams = () => {
             document.querySelector(".camera").style.transform = `scale(1.11)`
             doPower("+")
         }
-        doSoundPlay("gameSounds", "cameraFlip", "loadPlay")
+        doSoundPlay("uiSounds", "cameraFlip", "loadPlay")
+    }
+}
+
+const setCameraFlashlight = (active) => {
+    const cameraScreen = document.querySelector(".cam-screen")
+    const lightButton = document.querySelector(".camera-flashlight-button")
+    if(!cameraScreen){
+        return
+    }
+    const flashlightEnabled = settingsMenu[0].gameplayControl.cameraFlashlight.value
+    const lightActive = active && flashlightEnabled
+    cameraScreen.classList.toggle("camera-light-active", lightActive)
+    if(lightButton){
+        lightButton.setAttribute("aria-pressed", String(lightActive))
     }
 }
 
@@ -1629,17 +1844,35 @@ const enableCamScreen = () => {
 }
 
 const enableCamHover = () => {
-    document.querySelector(".cam-hover").addEventListener("mouseenter", () => {
+    const hoverControl = document.querySelector(".cam-hover")
+    hoverControl.addEventListener("pointerenter", event => {
+        if(event.pointerType !== "mouse"){
+            return
+        }
         enableCams()
         camTabOpen = !camTabOpen
-        document.querySelector(".cam-hover").style.opacity = `0%`
+        hoverControl.style.opacity = `0%`
         cameraMO = !cameraMO
     });
 
-    document.querySelector(".cam-hover").addEventListener("mouseleave", () => {
-        document.querySelector(".cam-hover").style.opacity = `100%`
+    hoverControl.addEventListener("pointerleave", event => {
+        if(event.pointerType !== "mouse"){
+            return
+        }
+        hoverControl.style.opacity = `100%`
         cameraMO = !cameraMO
     });
+
+    hoverControl.addEventListener("pointerdown", event => {
+        if(event.pointerType === "mouse"){
+            return
+        }
+        event.preventDefault()
+        cameraMO = true
+        enableCams()
+        camTabOpen = !camTabOpen
+        hoverControl.style.opacity = `100%`
+    })
 }
 
 const changeCamFloor = () => {
@@ -1669,7 +1902,7 @@ const changeCam = (cam) => {
         document.querySelector(`.${currentCam}`).classList.add("button-clicked")
     }else{
         if(camTabOpen){
-            doSoundPlay("gameSounds", "click", "loadPlay")
+            doSoundPlay("uiSounds", "click", "loadPlay")
         }
         document.querySelector(`.${currentCam}`).classList.remove("button-clicked")
         currentCam = cam
@@ -1681,32 +1914,50 @@ const changeCam = (cam) => {
     }else{
         document.querySelector('.music-box').style.display = `none`
     }
-    document.querySelector(".cam-change").style.display = `block`
+    const changeEffect = document.querySelector(".cam-change")
+    if(!changeEffect){
+        return
+    }
+    changeEffect.style.display = `block`
+    const effectVersion = ++camEffectVersion
     camEffect = setTimeout(() => {
-        document.querySelector(".cam-change").style.display = `none`
-        document.querySelector(".screen").style.background = `url(files/images/camera/images/${cam}.png)`
-        document.querySelector(".screen").style.backgroundSize = `100% 100%`
+        if(effectVersion !== camEffectVersion){
+            return
+        }
+        const activeEffect = document.querySelector(".cam-change")
+        const screen = document.querySelector(".screen")
+        if(!activeEffect || !screen){
+            return
+        }
+        activeEffect.style.display = `none`
+        screen.style.background = `url(files/images/camera/images/${cam}.png)`
+        screen.style.backgroundSize = `100% 100%`
         animCamera()
     }, 50);
 }
 
 const doFlash = (type) => {
+    const officeBack = document.querySelector(".office-back")
+    const lightButton = document.querySelector(".light-div")
+    if(!officeBack || !lightButton){
+        return
+    }
     doSoundPlay("gameSounds", "lightSFX", "pause")
     if(type == "officeMove"){
-        document.querySelector(".office-back").style.filter = `brightness(0)`
-        document.querySelector(".light-div").style.filter = ``
+        officeBack.style.filter = `brightness(0.05)`
+        lightButton.style.filter = ``
     }else{
         if(!powerOutage){
             officeLight = !officeLight
             if(officeLight){
-                document.querySelector(".office-back").style.filter = `brightness(0.75)`
-                document.querySelector(".light-div").style.filter = `hue-rotate(90deg)`
+                officeBack.style.filter = `brightness(0.95)`
+                lightButton.style.filter = `hue-rotate(90deg)`
                 doPower("+")
                 doSoundPlay("gameSounds", "lightSFX", "play")
                 soundEffects.gameSounds.lightSFX.loop = true
             }else{
-                document.querySelector(".office-back").style.filter = `brightness(0)`
-                document.querySelector(".light-div").style.filter = ``
+                officeBack.style.filter = `brightness(0.05)`
+                lightButton.style.filter = ``
                 doPower()
             }
             changePos()
@@ -1722,7 +1973,7 @@ const doMoveInterval = () => {
     }else{
         intervalId = setInterval(() => {
             for(let i = 0; i < characters.length; i++){
-                let chrMoveInt = characters[i].difficulty[`night${currentNight}`];
+                let chrMoveInt = getCharacterDifficulty(characters[i]);
                 if(chrMoveInt !== 0){
                     if(characters[i].moveInt == 0){
                         characters[i].moveInt = 5
@@ -1747,9 +1998,11 @@ const doMoveInterval = () => {
 }
 
 const doAnimPath = (num) => {
-    if(characters[num].path >= Object.keys(characters[num].pathFind).length){
-        console.log("Unknown")
-    }else if(characters[num].path + 1 >= Object.keys(characters[num].pathFind).length){
+    const pathKeys = Object.keys(characters[num].pathFind)
+    if(characters[num].path >= pathKeys.length){
+        characters[num].path = 0
+        return
+    }else if(characters[num].path + 1 >= pathKeys.length){
         if(Object.values(characters[num].pathFind)[characters[num].path].pos == "left" && !leftDoorClose){
             doJumpscare(characters[num])
         }else if(Object.values(characters[num].pathFind)[characters[num].path].pos == "right" && !rightDoorClose){
@@ -1757,9 +2010,10 @@ const doAnimPath = (num) => {
         }else{
             characters[num].path = 0
             animOffice(num, "first")
-            document.querySelector(`.${characters[num].name}-office`).remove()
+            document.querySelector(`.${characters[num].name}-office`)?.remove()
             doSoundPlay("characterSounds", "footsteps", "play")
         }
+        return
     }else{
         let rng = Math.floor(Math.random() * 100) + 1;
         if(rng <= 15 && characters[num].path !== 0 && !characters[num].isProgressive){
@@ -1803,7 +2057,7 @@ const doAnimPath = (num) => {
 const animCamera = () => {
     document.querySelector(".character-contain").innerHTML = ``
     for(let i = 0; i < characters.length; i++){
-        if(characters[i].difficulty[`night${currentNight}`] !== 0){
+        if(getCharacterDifficulty(characters[i]) !== 0){
             if(Object.keys(characters[i].pathFind)[characters[i].path] == currentCam){
                 document.querySelector(".character-contain").innerHTML += `<div class="${characters[i].name}-character character"></div>`
                 document.querySelector(`.${characters[i].name}-character`).style.background = `url(${characters[i].pathFind[currentCam].image})`
@@ -1836,21 +2090,28 @@ const animOffice = (num, type) => {
     }
     if(characters[num].path >= Object.keys(characters[num].pathFind).length - 2 && characters[num].path !=  0){
         let place = Object.keys(characters[num].pathFind)[characters[num].path]
-        let checkArray = !Array.isArray(Object.values(characters[num].pathFind)[characters[num].path].pos)
-        if(checkArray && type == "first" && document.querySelector(`.${characters[num].name}-office`) == null){
+        const officePosition = characters[num].pathFind[place]?.pos
+        if(typeof officePosition !== "string"){
+            return
+        }
+        if(type == "first" && document.querySelector(`.${characters[num].name}-office`) == null){
             document.querySelector(`.character-office`).innerHTML += `<div class="${characters[num].name}-office anim-office"></div>`
             document.querySelector(`.${characters[num].name}-office`).style.background = `url(${characters[num].pathFind[place].image})`
             document.querySelector(`.${characters[num].name}-office`).style.backgroundSize = `100% 100%`
         }
-        if(characters[num].pathFind[place].pos == "center"){
-            document.querySelector(`.${characters[num].name}-office`).style.left = `${officePos * -1 + 87}%`
-            document.querySelector(`.${characters[num].name}-office`).style.bottom = `25%`
-        }else if(characters[num].pathFind[place].pos == "left"){
-            document.querySelector(`.${characters[num].name}-office`).style.left = `${officePos * -1 + 5}%`
-            document.querySelector(`.${characters[num].name}-office`).style.bottom = `17%`
-        }else if(characters[num].pathFind[place].pos == "right"){
-            document.querySelector(`.${characters[num].name}-office`).style.left = `${officePos * -1 + 170}%`
-            document.querySelector(`.${characters[num].name}-office`).style.bottom = `17%`
+        const officeCharacter = document.querySelector(`.${characters[num].name}-office`)
+        if(!officeCharacter){
+            return
+        }
+        if(officePosition == "center"){
+            officeCharacter.style.left = `${officePos * -1 + 87}%`
+            officeCharacter.style.bottom = `25%`
+        }else if(officePosition == "left"){
+            officeCharacter.style.left = `${officePos * -1 + 5}%`
+            officeCharacter.style.bottom = `17%`
+        }else if(officePosition == "right"){
+            officeCharacter.style.left = `${officePos * -1 + 170}%`
+            officeCharacter.style.bottom = `17%`
         }
     }
 }
@@ -1892,7 +2153,12 @@ const stopRT = (condition) => {
 const doRTimer = () => {
     timerInterval = setInterval(() => {
         gameTime++
-        if(gameTime >= 360){
+        if(robertWindowScareMinute !== null
+            && gameTime >= robertWindowScareMinute
+            && !pauseView){
+            robertWindowScareMinute = null
+            doRobertWindowScare()
+        }else if(gameTime >= 360){
             stopRT("win")
         }else{
             if(!powerOutage){
@@ -1901,6 +2167,31 @@ const doRTimer = () => {
             }
         }
     }, 1000 * gameSpeed);
+}
+
+const doRobertWindowScare = () => {
+    clearInterval(timerInterval)
+    clearInterval(powerInterval)
+    clearInterval(boxInterval)
+    clearInterval(chargeInterval)
+    setCameraFlashlight(false)
+    if(camSEnable){
+        camSEnable = false
+        document.querySelector(".cam-screen").style.display = `none`
+        document.querySelector(".camera").style.top = `100%`
+        document.querySelector(".camera").style.transform = `scale(0.9)`
+    }
+
+    const windowSide = Math.random() < 0.5 ? "left" : "right"
+    const robertWindow = document.querySelector(`.robert-window-${windowSide}`)
+    robertWindow.style.display = `block`
+    robertWindowTimeout = setTimeout(() => {
+        robertWindow.style.display = `none`
+        doJumpscare({
+            mMImage: "files/images/characters/robert/scare.png",
+            jumpScareSFX: "files/sounds/sfx/goldenrobertscream.mp3"
+        })
+    }, 850)
 }
 
 //--POWER
@@ -2009,7 +2300,7 @@ const doExtra = () => {
 
     document.querySelectorAll(".text").forEach(btn => {
         btn.addEventListener("mouseover", () => {
-            doSoundPlay("gameSounds", "click", "loadPlay")
+            doSoundPlay("uiSounds", "click", "loadPlay")
         });
     });
 
@@ -2124,7 +2415,7 @@ const changeEXTPic = (type, pic) => {
             changeEXTPic("right", `${pic}`)
         });
     }else{
-        doSoundPlay("gameSounds", "click", "loadPlay")
+        doSoundPlay("uiSounds", "click", "loadPlay")
     }
     if(type == "left"){
         selector.picCount--
@@ -2203,18 +2494,18 @@ const changeCTN = () => {
                 }
                 changeCTNValue(characters[i])
             }
-            doSoundPlay("gameSounds", "click", "loadPlay")
+            doSoundPlay("uiSounds", "click", "loadPlay")
         })
     });
     
     characters.forEach(char => {
         document.querySelector(`.${char.name}-arLeft`).addEventListener("click", () => {
-            doSoundPlay("gameSounds", "click", "loadPlay")
+            doSoundPlay("uiSounds", "click", "loadPlay")
             char.difficulty.night7--
             changeCTNValue(char)
         });
         document.querySelector(`.${char.name}-arRight`).addEventListener("click", () => {
-            doSoundPlay("gameSounds", "click", "loadPlay")
+            doSoundPlay("uiSounds", "click", "loadPlay")
             char.difficulty.night7++
             changeCTNValue(char)
         });
@@ -2314,7 +2605,7 @@ const changeCHT = () => {
 }
 
 const changeCHTEnable = (cl, num) => {
-    doSoundPlay("gameSounds", "click", "loadPlay")
+    doSoundPlay("uiSounds", "click", "loadPlay")
     document.querySelector(`.${cl}`).classList.toggle("enabled")
     extras.cheats[num].enable = !extras.cheats[num].enable
 }
@@ -2335,24 +2626,27 @@ const konamiFunc = (word, event) => {
 loadTextures("progressBar")
 
 document.addEventListener("keydown", (event) => {
-    if(event.key == settingsMenu[2].keyBindControl.pauseMenu.bind){
+    if(event.key == settingsMenu[3].keyBindControl.pauseMenu.bind){
         if(settingsView){
             doSettings()
         }else if(officeView){
             doPause()
         }
     }
-    if(event.key == settingsMenu[2].keyBindControl.skipScene.bind && viewEnding){
+    if(event.key == settingsMenu[3].keyBindControl.skipScene.bind && viewEnding){
         doEnding("skip")
     }
     if(officeView){
         if(!pauseView){
-            if(event.key == settingsMenu[2].keyBindControl.light.bind && officeView && !camSEnable && !officeLightDelay){
+            if(settingsMenu[0].gameplayControl.cameraFlashlight.value
+                && camSEnable && event.key == settingsMenu[3].keyBindControl.light.bind){
+                setCameraFlashlight(true)
+            }else if(!event.repeat && event.key == settingsMenu[3].keyBindControl.light.bind && officeView && !camSEnable && !officeLightDelay){
                 doFlash()
-            }else if(event.key == settingsMenu[2].keyBindControl.leftDoor.bind && officePos <= 30){
+            }else if(event.key == settingsMenu[3].keyBindControl.leftDoor.bind && officePos <= 30){
                 leftDoorClose = !leftDoorClose
                 doDoorClose(leftDoorClose, "door-left", "door-button-left")
-            }else if(event.key == settingsMenu[2].keyBindControl.rightDoor.bind && officePos >= 70){
+            }else if(event.key == settingsMenu[3].keyBindControl.rightDoor.bind && officePos >= 70){
                 rightDoorClose = !rightDoorClose
                 doDoorClose(rightDoorClose, "door-right", "door-button-right")
             }
@@ -2362,3 +2656,11 @@ document.addEventListener("keydown", (event) => {
         konamiFunc(konamiCode, event.key)
     }
 })
+
+document.addEventListener("keyup", event => {
+    if(event.key == settingsMenu[3].keyBindControl.light.bind){
+        setCameraFlashlight(false)
+    }
+})
+
+window.addEventListener("blur", () => setCameraFlashlight(false))
