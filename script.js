@@ -2581,9 +2581,11 @@ const changeCHT = () => {
 
     for(let i = 0;i < extras.cheats.length; i++){
         document.querySelector(".cheats").innerHTML += `
-                <div class="row ${extras.cheats[i].class} row-hover">
-                    <div class="switch"></div><p class="cheat-text">${extras.cheats[i].text}</p>
-                </div>`
+                <button type="button" class="row ${extras.cheats[i].class} row-hover" aria-pressed="${extras.cheats[i].enable}">
+                    <span class="switch" aria-hidden="true"></span>
+                    <span class="cheat-text">${extras.cheats[i].text}</span>
+                    <span class="cheat-status">${extras.cheats[i].enable ? "ON" : "OFF"}</span>
+                </button>`
         if(extras.cheats[i].enable){
             document.querySelector(`.${extras.cheats[i].class}`).classList.add("enabled")
         }
@@ -2606,8 +2608,12 @@ const changeCHT = () => {
 
 const changeCHTEnable = (cl, num) => {
     doSoundPlay("uiSounds", "click", "loadPlay")
-    document.querySelector(`.${cl}`).classList.toggle("enabled")
-    extras.cheats[num].enable = !extras.cheats[num].enable
+    const enabled = !extras.cheats[num].enable
+    extras.cheats[num].enable = enabled
+    const cheat = document.querySelector(`.${cl}`)
+    cheat.classList.toggle("enabled", enabled)
+    cheat.setAttribute("aria-pressed", String(enabled))
+    cheat.querySelector(".cheat-status").textContent = enabled ? "ON" : "OFF"
 }
 
 const konamiFunc = (word, event) => {
